@@ -10,6 +10,7 @@ requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.165.0",
     "fastapi-cli>=0.0.34",
+    "sqlglot>=30.35.0",
     "uvicorn[standard]>=0.54.0",
 ]
 
@@ -25,6 +26,7 @@ entrypoint = "query_gateway.api:app"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+asyncio_default_fixture_loop_scope = "function"
 
 [tool.mypy]
 files = ["src"]

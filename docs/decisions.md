@@ -87,3 +87,40 @@ Short notes: decision, why, alternatives.
 - **Not blocked:** `$env:NAME`. Scripts need it (`$env:CLAUDE_PROJECT_DIR`), and this project keeps secrets in files, not in shell variables.
 - **Rejected:** skipping the check inside here-strings and heredocs to stop the commit-message false positives. That would also let `@'...'@ | Invoke-Expression` through.
 - **Tests:** `tests/test_protect.py` loads the hook from its path. Coverage counts only `query_gateway`, so these tests don't change the 80% gate.
+
+## 14. The guard returns the parsed tree or raises `QueryRejected`
+
+- **Decision:** `check_query(sql: str, dialect: str) -> exp.Expression` returns the sqlglot tree for an allowed query and raises `QueryRejected(reason)` for anything else.
+- **Why return the tree:** `scope` (step 4) needs the same tree to collect table names, so the query is parsed once.
+- **Why raise:** a rejected query can't keep going by accident. A caller that forgets to check a return value would still run the query; an exception it forgets to catch stops the request.
+- **Alternative:** return a `Decision(allowed, reason)` object. It's easier to assert on in tests, but `scope` would have to parse the SQL again, and every caller has to remember to check `allowed`.
+
+## 15. The guard rejects `UNION` for now
+
+- **Decision:** `SELECT 1 UNION SELECT 2` is rejected. sqlglot parses it as `exp.Union`, not `exp.Select`, so the top-level allowlist rejects it without a special rule.
+- **Why:** deny by default. Allowing it means checking every branch of the union for forbidden nodes too. Widening the guard later is safer than tightening it after callers depend on it.
+- **Alternative:** allow `exp.Union` and run the tree search on it. It's read-only, but it adds a code path before anyone needs it.
+
+## 16. An unknown dialect raises `ValueError`, not `QueryRejected`
+
+- **Decision:** `check_query` accepts only `ALLOWED_DIALECTS` (`postgres`, `databricks`, a `frozenset`) and raises `ValueError` for anything else, before parsing.
+- **Why check at all:** checked in the installed sqlglot 30.35.0. A typo (`postgress`) or wrong case raises sqlglot's own `ValueError`, while `""`, `None` and `mysql` parse without error. `""` and `None` fall back to the generic dialect, which breaks the "always pass a dialect" rule without any error.
+- **Why `ValueError`:** the dialect comes from server config, not from the caller, so a bad one is a bug in our code, not a bad query. A different exception keeps that clear in the logs. The query doesn't run either way.
+- **Why a `frozenset`:** it can't be changed at runtime, so no importer can widen the allowlist with `.add()`.
+- **Alternative:** raise `QueryRejected`. One exception for everything the guard refuses, but it blames the caller for a config error.
+- **Later:** the dialect should come from the `Backend` the query runs on, so the guard and the database parse the same SQL the same way.
+
+## 17. An allowlist at the top level, a blocklist inside the tree
+
+- **Decision:** the guard accepts exactly one statement whose root is `exp.Select` (allowlist). It then searches the whole tree with `tree.find(*FORBIDDEN_NODES)` and rejects `Into`, `Lock`, `Insert`, `Update`, `Delete` and `Merge` anywhere (blocklist).
+- **Why search the whole tree:** a `SELECT` root can still write or lock. `SELECT ... INTO` creates a table, a CTE can hold `DELETE ... RETURNING`, and `FOR UPDATE` can sit in a subquery. Checking only the root's arguments (`tree.args["locks"]`) misses the subquery case.
+- **Why exact classes:** sqlglot's `exp.DML` and `exp.DDL` base classes don't line up with read and write. In 30.35.0 `Insert` inherits from both, and `Drop` and `Alter` from neither. A plain tuple is easier to read and test.
+- **Limits:** a blocklist can miss a node type nobody listed, and a plain `SELECT` can still call functions such as `pg_sleep`. The read-only transaction and statement timeout in `executor` are the second layer. Postgres allows `FOR UPDATE` in a read-only transaction, so for locks the guard is the only layer.
+- **Errors:** `parse` can raise `ParseError` or `TokenError` (an unterminated string). The guard catches their base class `SqlglotError` and raises `QueryRejected ... from e`. Messages name the rule or node type, never the SQL text.
+
+## 18. pytest-asyncio fixtures get a new event loop per test
+
+- **Decision:** `asyncio_default_fixture_loop_scope = "function"` in `[tool.pytest.ini_options]`.
+- **Why:** in the installed pytest-asyncio 1.5.0 this option has no default and warns on every run, while `asyncio_default_test_loop_scope` already defaults to `"function"`. Setting it makes fixtures match tests, matches the future default the warning announces, and keeps each test's async state separate.
+- **Alternative:** `"module"` or `"session"`, to build expensive async fixtures once. When a connection pool needs that, one fixture can opt in with `@pytest_asyncio.fixture(loop_scope="session")` instead of changing the default.
+- **Today:** no test or fixture is `async def` yet, so nothing changes in behavior.
