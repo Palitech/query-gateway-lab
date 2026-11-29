@@ -117,3 +117,10 @@ Short notes: decision, why, alternatives.
 - **Why exact classes:** sqlglot's `exp.DML` and `exp.DDL` base classes don't line up with read and write. In 30.35.0 `Insert` inherits from both, and `Drop` and `Alter` from neither. A plain tuple is easier to read and test.
 - **Limits:** a blocklist can miss a node type nobody listed, and a plain `SELECT` can still call functions such as `pg_sleep`. The read-only transaction and statement timeout in `executor` are the second layer. Postgres allows `FOR UPDATE` in a read-only transaction, so for locks the guard is the only layer.
 - **Errors:** `parse` can raise `ParseError` or `TokenError` (an unterminated string). The guard catches their base class `SqlglotError` and raises `QueryRejected ... from e`. Messages name the rule or node type, never the SQL text.
+
+## 18. pytest-asyncio fixtures get a new event loop per test
+
+- **Decision:** `asyncio_default_fixture_loop_scope = "function"` in `[tool.pytest.ini_options]`.
+- **Why:** in the installed pytest-asyncio 1.5.0 this option has no default and warns on every run, while `asyncio_default_test_loop_scope` already defaults to `"function"`. Setting it makes fixtures match tests, matches the future default the warning announces, and keeps each test's async state separate.
+- **Alternative:** `"module"` or `"session"`, to build expensive async fixtures once. When a connection pool needs that, one fixture can opt in with `@pytest_asyncio.fixture(loop_scope="session")` instead of changing the default.
+- **Today:** no test or fixture is `async def` yet, so nothing changes in behavior.
