@@ -87,3 +87,10 @@ Short notes: decision, why, alternatives.
 - **Not blocked:** `$env:NAME`. Scripts need it (`$env:CLAUDE_PROJECT_DIR`), and this project keeps secrets in files, not in shell variables.
 - **Rejected:** skipping the check inside here-strings and heredocs to stop the commit-message false positives. That would also let `@'...'@ | Invoke-Expression` through.
 - **Tests:** `tests/test_protect.py` loads the hook from its path. Coverage counts only `query_gateway`, so these tests don't change the 80% gate.
+
+## 14. The guard returns the parsed tree or raises `QueryRejected`
+
+- **Decision:** `check_query(sql: str, dialect: str) -> exp.Expression` returns the sqlglot tree for an allowed query and raises `QueryRejected(reason)` for anything else.
+- **Why return the tree:** `scope` (step 4) needs the same tree to collect table names, so the query is parsed once.
+- **Why raise:** a rejected query can't keep going by accident. A caller that forgets to check a return value would still run the query; an exception it forgets to catch stops the request.
+- **Alternative:** return a `Decision(allowed, reason)` object. It's easier to assert on in tests, but `scope` would have to parse the SQL again, and every caller has to remember to check `allowed`.
